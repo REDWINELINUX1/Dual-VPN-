@@ -559,7 +559,9 @@ suspend fun addManualConfig(context: Context, link: String): Result<Unit> {
                 return@withContext Result.success(Unit)
             }
 
-            val node = parseManualProxyLink(input, "manual_node")
+            val manualNodeTag = "manual_node"
+            val node = parseManualProxyLink(input, manualNodeTag)
+            node.put("tag", manualNodeTag)
 
             val config = JSONObject()
             config.put("log", JSONObject().put("disabled", false).put("level", "info").put("timestamp", true))
@@ -584,13 +586,13 @@ suspend fun addManualConfig(context: Context, link: String): Result<Unit> {
             )
             val fixedRoute = JSONObject()
             fixedRoute.put("rules", fixedRules)
-            fixedRoute.put("final", "manual_node")
+            fixedRoute.put("final", manualNodeTag)
             fixedRoute.put("auto_detect_interface", true)
 
             config.put("route", fixedRoute)
             config.put("outbounds", outbounds)
 
-            addTunAndDns(config, dnsDetour = "direct")
+            addTunAndDns(config, dnsDetour = manualNodeTag)
 
             ConfigNormalizer.normalizeConfig(config)
             val text = config.toString(4)
