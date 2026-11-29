@@ -175,7 +175,7 @@ class MyVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             publishStatus(STATUS_CONNECTED)
             if (manualConfig) {
                 publishLog(
-                    "Manual VPN tunnel started. DNS uses the underlying network; proxy/server reachability has not been verified."
+                    "Manual VPN tunnel started; proxy/server reachability has not been verified."
                 )
             }
             toast("sing-box started")

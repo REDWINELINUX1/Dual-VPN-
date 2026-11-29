@@ -466,7 +466,6 @@ suspend fun buildConfig(
 
             val selectorList = JSONArray()
             selectorList.put("auto")
-            selectorList.put("direct")
             for (i in 0 until nodeTags.length()) {
                 selectorList.put(nodeTags.getString(i))
             }
@@ -492,22 +491,7 @@ suspend fun buildConfig(
                 outbounds.put(nodes.getJSONObject(i))
             }
 
-            val fixedRules = JSONArray()
-            fixedRules.put(JSONObject().put("action", "sniff"))
-            fixedRules.put(
-                JSONObject()
-                    .put("ip_is_private", true)
-                    .put("action", "route")
-                    .put("outbound", "direct")
-            )
-            fixedRules.put(
-                JSONObject()
-                    .put("domain_suffix", JSONArray().put(".ir"))
-                    .put("action", "route")
-                    .put("outbound", "direct")
-            )
             val fixedRoute = JSONObject()
-            fixedRoute.put("rules", fixedRules)
             fixedRoute.put("final", "select")
             fixedRoute.put("auto_detect_interface", true)
             config.put("route", fixedRoute)
@@ -570,22 +554,7 @@ suspend fun addManualConfig(context: Context, link: String): Result<Unit> {
             outbounds.put(JSONObject().put("type", "direct").put("tag", "direct"))
             outbounds.put(node)
 
-            val fixedRules = JSONArray()
-            fixedRules.put(JSONObject().put("action", "sniff"))
-            fixedRules.put(
-                JSONObject()
-                    .put("ip_is_private", true)
-                    .put("action", "route")
-                    .put("outbound", "direct")
-            )
-            fixedRules.put(
-                JSONObject()
-                    .put("domain_suffix", JSONArray().put(".ir"))
-                    .put("action", "route")
-                    .put("outbound", "direct")
-            )
             val fixedRoute = JSONObject()
-            fixedRoute.put("rules", fixedRules)
             fixedRoute.put("final", manualNodeTag)
             fixedRoute.put("auto_detect_interface", true)
 

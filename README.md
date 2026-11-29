@@ -10,6 +10,8 @@ The artifact's SHA-256 is
 The bundled sing-box library is licensed under GPL-3.0-or-later; see
 [`app/libs/LICENSE-sing-box`](app/libs/LICENSE-sing-box).
 
-For manually entered proxy links, DNS and the route final use the configured
-proxy outbound. DNS therefore depends on the proxy being reachable; the app
-reports that proxy reachability is not verified when the tunnel starts.
+For automatically generated and manually entered proxy links, the route final
+and remote DNS use the configured proxy outbound. Generated configs do not
+bypass private addresses or `.ir` domains to a direct outbound. DNS therefore
+depends on the proxy being reachable; the app reports that proxy reachability
+is not verified when the tunnel starts.

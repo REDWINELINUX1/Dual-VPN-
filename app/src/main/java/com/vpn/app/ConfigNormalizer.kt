@@ -274,7 +274,7 @@ object ConfigNormalizer {
             if (server.optString("type") == "local") continue
 
             val detourType = outboundTypesByTag[detour]
-            if (detour.isBlank() || detourType == null) {
+            if (detour.isBlank() || detourType == null || detourType in setOf("direct", "block")) {
                 if (proxyFinal != null) server.put("detour", proxyFinal)
                 else server.remove("detour")
             }
