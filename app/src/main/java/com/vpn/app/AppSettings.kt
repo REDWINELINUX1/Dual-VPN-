@@ -191,8 +191,7 @@ private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> 
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            content = content
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = title,
@@ -200,6 +199,7 @@ private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> 
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary
             )
+            content()
             Spacer(modifier = Modifier.height(4.dp))
         }
     }
