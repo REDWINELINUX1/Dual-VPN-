@@ -19,8 +19,6 @@ import android.system.OsConstants
 import android.util.Log
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
-import io.nekohasekai.libbox.AutoRedirectHandler
-import io.nekohasekai.libbox.AutoRedirectSession
 import io.nekohasekai.libbox.BridgeOptions
 import io.nekohasekai.libbox.BridgeSession
 import io.nekohasekai.libbox.CommandServer
@@ -511,13 +509,6 @@ class MyVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     override fun registerMyInterface(name: String) {
     }
-
-    override fun usePlatformAutoRedirect(): Boolean = false
-
-    override fun createAutoRedirect(
-        options: ByteArray,
-        handler: AutoRedirectHandler
-    ): AutoRedirectSession = throw UnsupportedOperationException("Auto redirect is not supported")
 
     override fun usePlatformBridge(): Boolean = false
 
