@@ -1,13 +1,22 @@
-# Dual VPN Project
+# Veyra VPN
 
-The Android app uses the arm64-v8a sing-box-lx libbox binding, pinned to
+Veyra VPN is an Android VPN client for community-provided proxy servers and
+user-supplied proxy or WireGuard/AmneziaWG configurations. Server availability
+and privacy practices are controlled by each third-party provider, not by the
+app.
+
+The Android application ID is `com.veyra.vpn`. Before commercial
+distribution, review all third-party component licenses and meet their
+applicable distribution requirements. The sing-box-lx core is licensed under
+GPL-3.0; see
+[`app/libs/LICENSE-sing-box`](app/libs/LICENSE-sing-box).
+
+The app currently targets arm64-v8a and uses the sing-box-lx libbox binding,
+pinned to
 [`v1.14.7-lx.48`](https://github.com/Leadaxe/sing-box-lx/releases/tag/v1.14.7-lx.48).
 GitHub Actions downloads the AAR and verifies its SHA-256 before building. This
 fork supplies AmneziaWG endpoint support while retaining sing-box proxy
 protocols.
-
-The sing-box-lx core is licensed under GPL-3.0; see
-[`app/libs/LICENSE-sing-box`](app/libs/LICENSE-sing-box).
 
 Generated configurations route traffic and remote DNS through the selected
 candidate, including WireGuard/AWG endpoints. They do not bypass private

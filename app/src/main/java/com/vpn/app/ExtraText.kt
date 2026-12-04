@@ -1,15 +1,5 @@
 package com.vpn.app
 
-// Extra UI text kept outside Strings so that MainDashboardScreen.kt stays free of Persian text.
-
-fun Strings.openNodesLabel(): String =
-    if (this === StringsEn) "Connect with free nodes (sing-box)"
-    else "اتصال با نودهای رایگان (sing-box)"
-
-fun Strings.singBoxMissing(): String =
-    if (this === StringsEn) "sing-box app is not installed!"
-    else "اپلیکیشن sing-box نصب نیست!"
-
 // Translates the Persian report lines produced by ConfigBuilder.kt into English.
 // Lines that are not recognised are returned unchanged.
 fun translateStatus(message: String): String {
@@ -41,12 +31,8 @@ private fun translateLine(line: String): String {
     }
     return when {
         line.contains("هیچ نود") -> "No usable nodes found."
-        line.contains("ویندسکرایب") && line.contains("فعال نیست") ->
-            "Windscribe is not active on port 1080."
-        line.contains("ویندسکرایب") && line.contains("فعال است") ->
-            "Windscribe is active on port 1080."
-        line.contains("dual-vpn-config.json") && line.contains("ذخیره شد") ->
-            "dual-vpn-config.json saved to the Downloads folder."
+        line.contains("veyra-vpn-config.json") && line.contains("ذخیره شد") ->
+            "veyra-vpn-config.json saved to the Downloads folder."
         line.contains("انجام نشد") -> "Saving to Downloads failed."
         else -> line
     }

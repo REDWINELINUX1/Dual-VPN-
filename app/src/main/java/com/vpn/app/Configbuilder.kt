@@ -848,7 +848,7 @@ suspend fun buildConfig(
             val text = config.toString(4)
             File(context.filesDir, "config.json").writeText(text)
 
-            val saved = saveToDownloads(context, "standalone-vpn-config.json", text)
+            val saved = saveToDownloads(context, "veyra-vpn-config.json", text)
             report.appendLine(
                 "مجموع نودها: ${nodeTags.length()} " +
                     "(پروکسی: ${nodes.length()}، WireGuard/AWG: ${endpoints.length()})"
@@ -887,7 +887,7 @@ suspend fun addManualConfig(context: Context, link: String): Result<Unit> {
                 }
                 val text = config.toString(4)
                 File(context.filesDir, "config.json").writeText(text)
-                saveToDownloads(context, "manual-vpn-config.json", text)
+                saveToDownloads(context, "veyra-manual-config.json", text)
                 return@withContext Result.success(Unit)
             }
 
@@ -922,7 +922,7 @@ suspend fun addManualConfig(context: Context, link: String): Result<Unit> {
             ConfigNormalizer.normalizeConfig(config)
             val text = config.toString(4)
             File(context.filesDir, "config.json").writeText(text)
-            saveToDownloads(context, "manual-vpn-config.json", text)
+            saveToDownloads(context, "veyra-manual-config.json", text)
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)

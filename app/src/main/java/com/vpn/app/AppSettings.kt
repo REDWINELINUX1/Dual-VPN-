@@ -1,5 +1,6 @@
 package com.vpn.app
 
+import android.app.Activity
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -13,10 +14,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -24,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.view.WindowCompat
 
 const val THEME_SYSTEM = 0
 const val THEME_LIGHT = 1
@@ -51,15 +57,19 @@ class Strings(
     val ready: String,
     val statusLabel: String,
     val buildConfig: String,
-    val openWindscribe: String,
+    val brandTagline: String,
+    val thirdPartyNotice: String,
     val waitingVpn: String,
     val vpnConnected: String,
     val vpnDisconnected: String,
     val disconnect: String,
     val vpnNotDetected: String,
-    val windscribeMissing: String,
-    val openError: String,
     val configDone: String,
+    val manualConfig: String,
+    val manualConfigDescription: String,
+    val chooseConfigFile: String,
+    val saveAndApply: String,
+    val cancel: String,
     val settings: String,
     val back: String,
     val theme: String,
@@ -75,18 +85,22 @@ class Strings(
 )
 
 val StringsFa = Strings(
-    ready = "آماده به کار - مستقل و بومی",
-    statusLabel = "وضعیت سیستم:",
-    buildConfig = "بررسی و اعمال کانفیگ‌های رایگان",
-    openWindscribe = "اتصال به ویندسکرایب (Premium)",
+    ready = "آماده اتصال",
+    statusLabel = "وضعیت اتصال",
+    buildConfig = "جست‌وجوی سرورهای عمومی",
+    brandTagline = "اتصال با سرورهای عمومی یا شخصی",
+    thirdPartyNotice = "سرورها متعلق به ارائه‌دهندگان مستقل هستند. پیش از اتصال، حریم خصوصی و دسترس‌پذیری آن‌ها را بررسی کنید.",
     waitingVpn = "منتظر برقراری اتصال VPN...",
     vpnConnected = "اتصال VPN برقرار شد",
     vpnDisconnected = "اتصال VPN قطع شد",
     disconnect = "قطع اتصال",
     vpnNotDetected = "اتصال VPN تشخیص داده نشد",
-    windscribeMissing = "اپلیکیشن ویندسکرایب نصب نیست!",
-    openError = "خطا در باز کردن برنامه",
     configDone = "فایل تنظیمات با موفقیت ساخته شد!",
+    manualConfig = "افزودن تنظیمات دستی",
+    manualConfigDescription = "پیوند پروکسی، تنظیمات WireGuard یا AmneziaWG، یا فایل JSON کامل sing-box را وارد کنید:",
+    chooseConfigFile = "انتخاب فایل WireGuard/AWG",
+    saveAndApply = "ذخیره و اعمال",
+    cancel = "لغو",
     settings = "تنظیمات",
     back = "بازگشت",
     theme = "ظاهر برنامه",
@@ -102,18 +116,22 @@ val StringsFa = Strings(
 )
 
 val StringsEn = Strings(
-    ready = "Ready - standalone",
-    statusLabel = "System status:",
-    buildConfig = "Check and apply free configs",
-    openWindscribe = "Connect to Windscribe (Premium)",
+    ready = "Ready to connect",
+    statusLabel = "Connection status",
+    buildConfig = "Find community servers",
+    brandTagline = "Connect with community or personal servers",
+    thirdPartyNotice = "Servers are operated by independent providers. Review their privacy practices and availability before connecting.",
     waitingVpn = "Waiting for VPN connection...",
     vpnConnected = "VPN connected",
     vpnDisconnected = "VPN disconnected",
     disconnect = "Disconnect",
     vpnNotDetected = "VPN connection not detected",
-    windscribeMissing = "Windscribe is not installed!",
-    openError = "Could not open the app",
     configDone = "Config file created successfully!",
+    manualConfig = "Add a server configuration",
+    manualConfigDescription = "Paste a proxy link, WireGuard or AmneziaWG configuration, or full sing-box JSON:",
+    chooseConfigFile = "Choose WireGuard/AWG file",
+    saveAndApply = "Save and apply",
+    cancel = "Cancel",
     settings = "Settings",
     back = "Back",
     theme = "Appearance",
@@ -165,6 +183,29 @@ private fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
+private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            content = content
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
 fun SettingsScreen(
     s: Strings,
     themeMode: Int,
@@ -192,11 +233,12 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(24.dp)
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onBack) { Text(text = s.back) }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Text(
                     text = s.settings,
                     style = MaterialTheme.typography.headlineSmall,
@@ -204,59 +246,48 @@ fun SettingsScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Text(
-                text = s.theme,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            OptionRow(s.themeSystem, themeMode == THEME_SYSTEM) { onThemeChange(THEME_SYSTEM) }
-            OptionRow(s.themeLight, themeMode == THEME_LIGHT) { onThemeChange(THEME_LIGHT) }
-            OptionRow(s.themeDark, themeMode == THEME_DARK) { onThemeChange(THEME_DARK) }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Text(
-                text = s.language,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            OptionRow("فارسی", lang == "fa") { onLangChange("fa") }
-            OptionRow("English", lang == "en") { onLangChange("en") }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Text(
-                text = s.notifications,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(text = if (notifAllowed) s.notifOn else s.notifOff)
-            Spacer(modifier = Modifier.height(8.dp))
-
-            if (!notifAllowed) {
-                Button(
-                    onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            openNotificationSettings(context)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(text = s.notifRequest)
+            SettingsGroup(s.theme) {
+                OptionRow(s.themeSystem, themeMode == THEME_SYSTEM) {
+                    onThemeChange(THEME_SYSTEM)
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                OptionRow(s.themeLight, themeMode == THEME_LIGHT) {
+                    onThemeChange(THEME_LIGHT)
+                }
+                OptionRow(s.themeDark, themeMode == THEME_DARK) {
+                    onThemeChange(THEME_DARK)
+                }
             }
 
-            OutlinedButton(
-                onClick = { openNotificationSettings(context) },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(text = s.notifOpenSettings)
+            SettingsGroup(s.language) {
+                OptionRow("فارسی", lang == "fa") { onLangChange("fa") }
+                OptionRow("English", lang == "en") { onLangChange("en") }
+            }
+
+            SettingsGroup(s.notifications) {
+                Text(
+                    text = if (notifAllowed) s.notifOn else s.notifOff,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!notifAllowed) {
+                    Button(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                openNotificationSettings(context)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(text = s.notifRequest)
+                    }
+                }
+                OutlinedButton(
+                    onClick = { openNotificationSettings(context) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(text = s.notifOpenSettings)
+                }
             }
         }
     }
@@ -291,8 +322,60 @@ fun AppRoot(resumeTick: Int) {
         else -> isSystemInDarkTheme()
     }
     val direction = if (lang == "en") LayoutDirection.Ltr else LayoutDirection.Rtl
+    val activity = context as? Activity
+    SideEffect {
+        activity?.window?.let { window ->
+            val systemBarColor = if (dark) Color(0xFF0B1220) else Color(0xFFF5F7FB)
+            window.statusBarColor = systemBarColor.toArgb()
+            window.navigationBarColor = systemBarColor.toArgb()
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
 
-    MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+    val colors = if (dark) {
+        darkColorScheme(
+            primary = Color(0xFF9BAEFF),
+            onPrimary = Color(0xFF15234F),
+            primaryContainer = Color(0xFF253665),
+            onPrimaryContainer = Color(0xFFDCE2FF),
+            secondary = Color(0xFF5DE1CE),
+            onSecondary = Color(0xFF003731),
+            secondaryContainer = Color(0xFF14534C),
+            onSecondaryContainer = Color(0xFFB5F2E8),
+            background = Color(0xFF0B1220),
+            onBackground = Color(0xFFE7ECF5),
+            surface = Color(0xFF111B2E),
+            onSurface = Color(0xFFE7ECF5),
+            surfaceVariant = Color(0xFF202C40),
+            onSurfaceVariant = Color(0xFFBBC6D8),
+            outline = Color(0xFF53627A),
+            error = Color(0xFFFFB4AB)
+        )
+    } else {
+        lightColorScheme(
+            primary = Color(0xFF315CFA),
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(0xFFE4EAFE),
+            onPrimaryContainer = Color(0xFF15234F),
+            secondary = Color(0xFF087F73),
+            onSecondary = Color(0xFFFFFFFF),
+            secondaryContainer = Color(0xFFD5F5EF),
+            onSecondaryContainer = Color(0xFF073B35),
+            background = Color(0xFFF5F7FB),
+            onBackground = Color(0xFF182234),
+            surface = Color(0xFFFFFFFF),
+            onSurface = Color(0xFF182234),
+            surfaceVariant = Color(0xFFEAEEF5),
+            onSurfaceVariant = Color(0xFF505D70),
+            outline = Color(0xFF8995A7),
+            error = Color(0xFFBA1A1A)
+        )
+    }
+
+    MaterialTheme(colorScheme = colors) {
         CompositionLocalProvider(LocalLayoutDirection provides direction) {
             if (showSettings) {
                 SettingsScreen(

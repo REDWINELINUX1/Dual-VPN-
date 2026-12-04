@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Dual VPN</string>
+    <string name="app_name">Veyra VPN</string>
+    <string name="vpn_channel_name">Veyra VPN connection</string>
 </resources>

@@ -19,6 +19,7 @@ import android.system.OsConstants
 import android.util.Log
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+
 import io.nekohasekai.libbox.BridgeOptions
 import io.nekohasekai.libbox.BridgeSession
 import io.nekohasekai.libbox.CommandServer
@@ -85,7 +86,7 @@ class MyVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 NOTIFICATION_CHANNEL_ID,
-                "Dual VPN Service",
+                getString(R.string.vpn_channel_name),
                 NotificationManager.IMPORTANCE_LOW
             )
             val manager = getSystemService(NotificationManager::class.java)
@@ -251,7 +252,7 @@ class MyVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         if (prepare(this) != null) throw Exception("android: missing vpn permission")
 
         val builder = Builder()
-            .setSession("Dual VPN")
+            .setSession(getString(R.string.app_name))
             .setMtu(options.getMTU())
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -491,7 +492,7 @@ class MyVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
                 .setContentTitle(notification.title)
                 .setContentText(notification.body)
-                .setSmallIcon(android.R.drawable.ic_lock_lock)
+                .setSmallIcon(R.drawable.ic_stat_veyra_vpn)
                 .build()
         )
     }
@@ -608,11 +609,11 @@ class MyVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     companion object {
-        private const val TAG = "DualVPN"
-        private const val NOTIFICATION_CHANNEL_ID = "dual_vpn_channel"
+        private const val TAG = "VeyraVPN"
+        private const val NOTIFICATION_CHANNEL_ID = "veyra_vpn_channel"
         private const val NOTIFICATION_ID = 1
-        const val ACTION_STATUS = "com.vpn.app.VPN_STATUS"
-        const val ACTION_DISCONNECT = "com.vpn.app.DISCONNECT"
+        const val ACTION_STATUS = "com.veyra.vpn.VPN_STATUS"
+        const val ACTION_DISCONNECT = "com.veyra.vpn.DISCONNECT"
         const val EXTRA_STATUS = "status"
         const val EXTRA_ERROR = "error"
         const val EXTRA_LOG = "log"
@@ -657,9 +658,9 @@ class MyVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     private fun buildForegroundNotification(text: String) =
         NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
-            .setContentTitle("Dual VPN")
+            .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setSmallIcon(R.drawable.ic_stat_veyra_vpn)
             .setOngoing(true)
             .build()
 }

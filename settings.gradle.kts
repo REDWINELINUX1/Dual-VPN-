@@ -15,5 +15,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Dual-VPN"
+rootProject.name = "Veyra-VPN"
 include(":app")
