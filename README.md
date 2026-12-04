@@ -1,17 +1,29 @@
 # Dual VPN Project
 
-The Android app bundles the official arm64-v8a sing-box libbox gomobile binding
-at `app/libs/libbox.aar`. It was built by the upstream SagerNet/sing-box Android
-library workflow from commit
-[`3e6a6578702ad02d6911ac49abf3ee70fa774e66`](https://github.com/SagerNet/sing-box/commit/3e6a6578702ad02d6911ac49abf3ee70fa774e66).
-The artifact's SHA-256 is
-`e37e0cdf93e9653b73d42fedf746987922a3367f77d78ea6e457478edbda8a15`.
+The Android app uses the arm64-v8a sing-box-lx libbox binding, pinned to
+[`v1.14.7-lx.48`](https://github.com/Leadaxe/sing-box-lx/releases/tag/v1.14.7-lx.48).
+GitHub Actions downloads the AAR and verifies its SHA-256 before building. This
+fork supplies AmneziaWG endpoint support while retaining sing-box proxy
+protocols.
 
-The bundled sing-box library is licensed under GPL-3.0-or-later; see
+The sing-box-lx core is licensed under GPL-3.0; see
 [`app/libs/LICENSE-sing-box`](app/libs/LICENSE-sing-box).
 
-For automatically generated and manually entered proxy links, the route final
-and remote DNS use the configured proxy outbound. Generated configs do not
-bypass private addresses or `.ir` domains to a direct outbound. DNS therefore
-depends on the proxy being reachable; the app reports that proxy reachability
-is not verified when the tunnel starts.
+Generated configurations route traffic and remote DNS through the selected
+candidate, including WireGuard/AWG endpoints. They do not bypass private
+addresses or `.ir` domains to a direct outbound. A started tunnel does not by
+itself guarantee that its selected server is reachable.
+
+Automatic collection includes `@prrofile_purple` alongside the existing
+Telegram sources and limits the number of imported nodes per source. It scans
+up to 20 pages of `@ConfigWireguard` history for single-peer WireGuard and
+AmneziaWG profiles posted as text. Profiles are emitted as WireGuard endpoints
+and included with VLESS, VMess, Trojan, and Shadowsocks candidates in the
+`selector` and `urltest` groups. AWG 2.x/3.x obfuscation parameters are passed
+through rather than discarded.
+
+Manual configuration accepts single-peer WireGuard/AmneziaWG `.conf` text or
+files. Non-standard `wg://` link formats and Telegram file attachments are not
+accepted. The checked-in `app/libs/libbox.aar` is not the pinned AWG-enabled
+artifact; local builds need the same AAR downloaded by the GitHub Actions
+workflow.

@@ -16,6 +16,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      LIBBOX_AAR_URL: https://github.com/Leadaxe/sing-box-lx/releases/download/v1.14.7-lx.48/libbox-1.14.7-lx.48.aar
+      LIBBOX_AAR_SHA256: ed50c10979c6a701a030b40446e582e271e30e24797ac233b72755729605846e
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -36,15 +39,21 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Verify real libbox dependency
+      - name: Download pinned AmneziaWG-enabled libbox
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 "$LIBBOX_AAR_URL" --output app/libs/libbox.aar
+          printf '%s  %s\n' "$LIBBOX_AAR_SHA256" app/libs/libbox.aar | sha256sum --check
+
+      - name: Verify libbox dependency
         run: |
           set -euo pipefail
           if [ ! -s app/libs/libbox.aar ]; then
-            echo "::error::The official sing-box libbox.aar is required at app/libs/libbox.aar."
+            echo "::error::The pinned sing-box-lx libbox.aar is required at app/libs/libbox.aar."
             exit 1
           fi
-          echo "e37e0cdf93e9653b73d42fedf746987922a3367f77d78ea6e457478edbda8a15  app/libs/libbox.aar" | sha256sum --check
           tmp_dir=$(mktemp -d)
+          trap 'rm -rf "$tmp_dir"' EXIT
           unzip -Z1 app/libs/libbox.aar | grep -Fxq "jni/arm64-v8a/libbox.so"
           unzip -q app/libs/libbox.aar classes.jar -d "$tmp_dir"
           javap -classpath "$tmp_dir/classes.jar" io.nekohasekai.libbox.CommandServer >/dev/null

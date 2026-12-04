@@ -11,6 +11,7 @@ object ConfigNormalizer {
         normalizeDnsServers(config.optJSONObject("dns"))
         val inboundRules = normalizeArrayObjects(config.optJSONArray("inbounds"), "inbound")
         normalizeArrayObjects(config.optJSONArray("outbounds"), "outbound")
+        normalizeArrayObjects(config.optJSONArray("endpoints"), "endpoint")
         ensureTun(config)
         val route = config.optJSONObject("route") ?: JSONObject()
         normalizeRoute(route)
@@ -117,8 +118,10 @@ object ConfigNormalizer {
         val outbounds = config.optJSONArray("outbounds") ?: JSONArray().also {
             config.put("outbounds", it)
         }
+        val endpoints = config.optJSONArray("endpoints") ?: JSONArray()
         val tags = mutableSetOf<String>()
         val proxyTags = mutableListOf<String>()
+        val endpointTags = mutableListOf<String>()
         val nonProxyTags = mutableSetOf<String>()
 
         for (i in 0 until outbounds.length()) {
@@ -138,18 +141,30 @@ object ConfigNormalizer {
             }
         }
 
+        for (i in 0 until endpoints.length()) {
+            val endpoint = endpoints.optJSONObject(i) ?: continue
+            if (endpoint.optString("type").isBlank()) continue
+            var tag = endpoint.optString("tag").trim()
+            if (tag.isEmpty()) {
+                tag = "endpoint-$i"
+                endpoint.put("tag", tag)
+            }
+            require(tags.add(tag)) { "Duplicate outbound or endpoint tag: $tag" }
+            endpointTags.add(tag)
+        }
+
+        val candidateTags = proxyTags + endpointTags
         for (i in 0 until outbounds.length()) {
             val outbound = outbounds.optJSONObject(i) ?: continue
             if (outbound.optString("type") in setOf("selector", "urltest")) {
-                normalizeGroup(outbound, tags, proxyTags, nonProxyTags)
+                normalizeGroup(outbound, tags, candidateTags, nonProxyTags)
             }
         }
+        if (candidateTags.isEmpty()) return
 
-        if (proxyTags.isEmpty()) return
-
-        fun canProxy(tag: String, visiting: MutableSet<String> = mutableSetOf()): Boolean {
-            if (tag in proxyTags) return true
-            if (!visiting.add(tag)) return false
+        fun canRouteThrough(tag: String, visiting: Set<String> = emptySet()): Boolean {
+            if (tag in candidateTags) return true
+            if (tag in visiting) return false
             val group = (0 until outbounds.length())
                 .asSequence()
                 .mapNotNull(outbounds::optJSONObject)
@@ -157,34 +172,34 @@ object ConfigNormalizer {
             if (group.optString("type") !in setOf("selector", "urltest")) return false
             val members = group.optJSONArray("outbounds") ?: return false
             return (0 until members.length()).any {
-                canProxy(members.optString(it), visiting)
+                canRouteThrough(members.optString(it), visiting + tag)
             }
         }
 
         val currentFinal = route.optString("final")
-        if (currentFinal.isNotBlank() && canProxy(currentFinal)) return
+        if (currentFinal.isNotBlank() && canRouteThrough(currentFinal)) return
 
         val groups = (0 until outbounds.length())
             .mapNotNull(outbounds::optJSONObject)
             .filter { it.optString("type") in setOf("selector", "urltest") }
         val preferredGroup = groups.firstOrNull {
-            it.optString("tag") == currentFinal && canProxy(currentFinal)
+            it.optString("tag") == currentFinal && canRouteThrough(currentFinal)
         } ?: groups.firstOrNull {
-            it.optString("type") == "selector" && canProxy(it.optString("tag"))
+            it.optString("type") == "selector" && canRouteThrough(it.optString("tag"))
         } ?: groups.firstOrNull {
-            it.optString("type") == "urltest" && canProxy(it.optString("tag"))
+            it.optString("type") == "urltest" && canRouteThrough(it.optString("tag"))
         }
 
         if (preferredGroup != null) {
             route.put("final", preferredGroup.optString("tag"))
-        } else if (proxyTags.size == 1) {
-            route.put("final", proxyTags.first())
+        } else if (candidateTags.size == 1) {
+            route.put("final", candidateTags.first())
         } else {
             var groupTag = "auto-select"
             var suffix = 1
             while (groupTag in tags) groupTag = "auto-select-${suffix++}"
             val members = JSONArray()
-            proxyTags.forEach(members::put)
+            candidateTags.forEach(members::put)
             outbounds.put(
                 JSONObject()
                     .put("type", "urltest")
@@ -201,7 +216,7 @@ object ConfigNormalizer {
     private fun normalizeGroup(
         group: JSONObject,
         existingTags: Set<String>,
-        proxyTags: List<String>,
+        candidateTags: List<String>,
         nonProxyTags: Set<String>
     ) {
         val members = group.optJSONArray("outbounds") ?: JSONArray()
@@ -211,9 +226,9 @@ object ConfigNormalizer {
             val tag = members.optString(i)
             if (tag in existingTags && seen.add(tag)) validMembers.put(tag)
         }
-        val hasProxyMember = (0 until validMembers.length())
-            .any { validMembers.optString(it) in proxyTags }
-        if (!hasProxyMember) proxyTags.forEach(validMembers::put)
+        val hasCandidateMember = (0 until validMembers.length())
+            .any { validMembers.optString(it) in candidateTags }
+        if (!hasCandidateMember) candidateTags.forEach(validMembers::put)
         group.put("outbounds", validMembers)
 
         if (group.optString("type") == "selector") {
@@ -221,7 +236,7 @@ object ConfigNormalizer {
             val defaultIsMember = (0 until validMembers.length())
                 .any { validMembers.optString(it) == default }
             if (!defaultIsMember || default in nonProxyTags) {
-                proxyTags.firstOrNull()?.let { group.put("default", it) }
+                candidateTags.firstOrNull()?.let { group.put("default", it) }
             }
         }
     }
@@ -257,9 +272,11 @@ object ConfigNormalizer {
             dns.put("final", serverTags.first())
         }
 
-        val outbounds = config.optJSONArray("outbounds") ?: return
+        val outbounds = config.optJSONArray("outbounds") ?: JSONArray()
+        val endpoints = config.optJSONArray("endpoints") ?: JSONArray()
         val outboundTypesByTag = (0 until outbounds.length())
             .mapNotNull(outbounds::optJSONObject)
+            .plus((0 until endpoints.length()).mapNotNull(endpoints::optJSONObject))
             .associate { it.optString("tag") to it.optString("type") }
         val proxyFinal = route.optString("final")
             .takeIf { tag ->

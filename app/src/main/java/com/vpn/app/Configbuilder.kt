@@ -13,11 +13,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
 
-private val CHANNELS = listOf("BugFreeNet", "Eag1e_YT", "persianvpnhub", "ConfigWireguard")
-private const val MAX_NODES = 40
+private val CHANNELS = listOf(
+    "BugFreeNet",
+    "Eag1e_YT",
+    "persianvpnhub",
+    "ConfigWireguard",
+    "prrofile_purple"
+)
+private const val MAX_NODES_PER_CHANNEL = 10
+private const val MAX_NODES = MAX_NODES_PER_CHANNEL * 5
+private const val MAX_WIREGUARD_HISTORY_PAGES = 20
+private const val UINT32_MAX = 4_294_967_295L
 private val LINK_REGEX = Regex(
     "(vless|vmess|trojan|ss)://[^\\s<>\"']+?(?=(?:vless|vmess|trojan|ss)://|\\s|$|[<>\"'])",
     RegexOption.IGNORE_CASE
@@ -55,6 +65,69 @@ private fun httpGet(url: String): String {
 private fun extractLinks(html: String): List<String> {
     val text = Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString()
     return LINK_REGEX.findAll(text).map { it.value.trimEnd('.', ',', ';') }.toList()
+}
+
+private fun extractWireGuardConfigs(html: String): List<String> {
+    val text = Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString()
+    val configs = mutableListOf<String>()
+    val current = mutableListOf<String>()
+    var hasInterface = false
+    var hasPeer = false
+
+    fun finishConfig() {
+        if (hasInterface && hasPeer) configs += current.joinToString("\n")
+        current.clear()
+        hasInterface = false
+        hasPeer = false
+    }
+
+    for (line in text.lineSequence()) {
+        val trimmed = line.trim()
+        if (trimmed.equals("[Interface]", ignoreCase = true)) {
+            finishConfig()
+            current += "[Interface]"
+            hasInterface = true
+        } else if (trimmed.equals("[Peer]", ignoreCase = true) && hasInterface && !hasPeer) {
+            current += "[Peer]"
+            hasPeer = true
+        } else if (hasInterface) {
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                finishConfig()
+            } else if (
+                trimmed.isEmpty() || trimmed.startsWith('#') || trimmed.startsWith(';') ||
+                trimmed.contains('=')
+            ) {
+                current += line
+            } else {
+                finishConfig()
+            }
+        }
+    }
+    finishConfig()
+    return configs
+}
+
+private fun previousTelegramPage(html: String, channel: String): String? {
+    val linkTag = Regex("""<link\b[^>]*>""", RegexOption.IGNORE_CASE)
+        .findAll(html)
+        .firstOrNull { Regex("""\brel=["']prev["']""", RegexOption.IGNORE_CASE).containsMatchIn(it.value) }
+        ?.value ?: return null
+    val href = Regex("""\bhref=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        .find(linkTag)
+        ?.groupValues
+        ?.get(1)
+        ?.replace("&amp;", "&")
+        ?: return null
+    val page = try {
+        URI("https://t.me").resolve(href)
+    } catch (e: IllegalArgumentException) {
+        return null
+    }
+    if (
+        page.scheme != "https" || page.host !in setOf("t.me", "www.t.me") ||
+        page.path != "/s/$channel"
+    ) return null
+    return page.toString()
 }
 
 private fun decode(s: String): String {
@@ -379,6 +452,209 @@ private fun parseManualProxyCandidate(link: String, tag: String): JSONObject {
     return node ?: throw IllegalArgumentException("Invalid $protocol link or unsupported parameters")
 }
 
+private fun parseUnsignedValue(key: String, value: String): Long {
+    val number = value.trim().toLongOrNull()
+        ?: throw IllegalArgumentException("WireGuard setting '$key' must be an unsigned integer")
+    require(number in 0..UINT32_MAX) {
+        "WireGuard setting '$key' must be between 0 and $UINT32_MAX"
+    }
+    return number
+}
+
+private fun putUnsignedValue(target: JSONObject, key: String, value: String) {
+    target.put(key, parseUnsignedValue(key, value))
+}
+
+private fun putUnsignedValueOrRange(target: JSONObject, key: String, value: String) {
+    val parts = value.trim().split('-')
+    require(parts.size in 1..2) { "WireGuard setting '$key' has an invalid range" }
+    val start = parseUnsignedValue(key, parts[0])
+    val end = if (parts.size == 2) parseUnsignedValue(key, parts[1]) else start
+    require(start <= end) { "WireGuard setting '$key' range start exceeds its end" }
+    if (start == end) target.put(key, start)
+    else target.put(key, "$start-$end")
+}
+
+private fun parseWireGuardConfig(configText: String, tag: String): JSONObject {
+    val sections = mutableListOf<Pair<String, MutableMap<String, String>>>()
+    var currentSection: MutableMap<String, String>? = null
+
+    for (line in configText.lineSequence()) {
+        val content = line.removePrefix("\uFEFF").substringBefore('#').substringBefore(';').trim()
+        if (content.isEmpty()) continue
+        if (content.startsWith("[") && content.endsWith("]")) {
+            val name = content.substring(1, content.length - 1).trim()
+            require(name.equals("Interface", ignoreCase = true) ||
+                name.equals("Peer", ignoreCase = true)) {
+                "Unsupported WireGuard section: $name"
+            }
+            val section = mutableMapOf<String, String>()
+            sections += name to section
+            currentSection = section
+            continue
+        }
+
+        val section = currentSection
+            ?: throw IllegalArgumentException("WireGuard setting appears before a section")
+        val separator = content.indexOf('=')
+        require(separator > 0) { "Invalid WireGuard setting: $content" }
+        val key = content.substring(0, separator).trim().lowercase()
+        val value = content.substring(separator + 1).trim()
+        require(value.isNotEmpty()) { "WireGuard setting '$key' is empty" }
+        require(section.put(key, value) == null) { "Duplicate WireGuard setting: $key" }
+    }
+
+    val interfaceSection = sections
+        .filter { it.first.equals("Interface", ignoreCase = true) }
+        .map { it.second }
+        .singleOrNull()
+        ?: throw IllegalArgumentException("WireGuard config must contain one [Interface] section")
+    val peer = sections
+        .filter { it.first.equals("Peer", ignoreCase = true) }
+        .map { it.second }
+        .singleOrNull()
+        ?: throw IllegalArgumentException("WireGuard config must contain one [Peer] section")
+
+    fun required(section: Map<String, String>, key: String): String =
+        section[key]?.takeIf(String::isNotBlank)
+            ?: throw IllegalArgumentException("WireGuard setting '$key' is required")
+
+    val addresses = required(interfaceSection, "address")
+        .split(',')
+        .map(String::trim)
+        .filter(String::isNotEmpty)
+    require(addresses.isNotEmpty()) { "WireGuard interface address is missing" }
+
+    val allowedIps = required(peer, "allowedips")
+        .split(',')
+        .map(String::trim)
+        .filter(String::isNotEmpty)
+    require(allowedIps.any { it == "0.0.0.0/0" || it == "::/0" }) {
+        "WireGuard AllowedIPs must include 0.0.0.0/0 or ::/0 for full-tunnel mode"
+    }
+
+    val endpoint = splitHostPort(required(peer, "endpoint"))
+        ?: throw IllegalArgumentException("WireGuard Endpoint must be host:port")
+    require(endpoint.second in 1..65535) { "WireGuard endpoint port is invalid" }
+
+    val endpointOptions = JSONObject()
+        .put("type", "wireguard")
+        .put("tag", tag)
+        .put("address", JSONArray(addresses))
+        .put("private_key", required(interfaceSection, "privatekey"))
+    val peerOptions = JSONObject()
+        .put("address", endpoint.first)
+        .put("port", endpoint.second)
+        .put("public_key", required(peer, "publickey"))
+        .put("allowed_ips", JSONArray(allowedIps))
+
+    peer["presharedkey"]?.let { peerOptions.put("pre_shared_key", it) }
+    peer["persistentkeepalive"]?.let {
+        putUnsignedValueOrRange(peerOptions, "persistent_keepalive_interval", it)
+    }
+    peer["reserved"]?.let { value ->
+        val reserved = JSONArray()
+        value.split(',').forEach {
+            val byteValue = it.trim().toIntOrNull()
+                ?: throw IllegalArgumentException("WireGuard Reserved must contain byte values")
+            require(byteValue in 0..255) { "WireGuard Reserved values must be between 0 and 255" }
+            reserved.put(byteValue)
+        }
+        peerOptions.put("reserved", reserved)
+    }
+
+    val interfaceKeys = setOf(
+        "address", "privatekey", "listenport", "mtu", "dns", "table", "saveconfig",
+        "jc", "jmin", "jmax", "s1", "s2", "s3", "s4",
+        "h1", "h2", "h3", "h4", "i1", "i2", "i3", "i4", "i5",
+        "id", "ip", "ib", "headerprotectionkey", "contentpaddingaddition",
+        "rekeyaftertime", "rekeytimeout", "rejectaftertime", "keepalivetimeout",
+        "maxhandshakeattempts", "randomtrailers", "disablecookies"
+    )
+    val unsupportedInterfaceKeys = interfaceSection.keys - interfaceKeys
+    require(unsupportedInterfaceKeys.isEmpty()) {
+        "Unsupported WireGuard interface setting: ${unsupportedInterfaceKeys.first()}"
+    }
+    val unsupportedPeerKeys = peer.keys -
+        setOf("publickey", "presharedkey", "endpoint", "allowedips", "persistentkeepalive", "reserved")
+    require(unsupportedPeerKeys.isEmpty()) {
+        "Unsupported WireGuard peer setting: ${unsupportedPeerKeys.first()}"
+    }
+
+    interfaceSection["listenport"]?.let {
+        val port = it.toIntOrNull()
+            ?: throw IllegalArgumentException("WireGuard ListenPort is invalid")
+        require(port in 0..65535) { "WireGuard ListenPort must be between 0 and 65535" }
+        if (port > 0) endpointOptions.put("listen_port", port)
+    }
+    interfaceSection["mtu"]?.let {
+        val mtu = it.toIntOrNull()
+            ?: throw IllegalArgumentException("WireGuard MTU is invalid")
+        require(mtu in 576..9000) { "WireGuard MTU must be between 576 and 9000" }
+        endpointOptions.put("mtu", mtu)
+    }
+    for (key in listOf("jc", "jmin", "jmax", "s1", "s2", "s3", "s4")) {
+        interfaceSection[key]?.let { putUnsignedValue(endpointOptions, key, it) }
+    }
+    for (key in listOf("h1", "h2", "h3", "h4")) {
+        interfaceSection[key]?.let { putUnsignedValueOrRange(endpointOptions, key, it) }
+    }
+    for (key in listOf("contentpaddingaddition", "rekeyaftertime", "rekeytimeout",
+            "rejectaftertime", "keepalivetimeout", "maxhandshakeattempts")) {
+        interfaceSection[key]?.let {
+            val jsonKey = when (key) {
+                "contentpaddingaddition" -> "content_padding_addition"
+                "rekeyaftertime" -> "rekey_after_time"
+                "rekeytimeout" -> "rekey_timeout"
+                "rejectaftertime" -> "reject_after_time"
+                "keepalivetimeout" -> "keepalive_timeout"
+                else -> "max_handshake_attempts"
+            }
+            putUnsignedValueOrRange(endpointOptions, jsonKey, it)
+        }
+    }
+    for (key in listOf("i1", "i2", "i3", "i4", "i5")) {
+        interfaceSection[key]?.let { endpointOptions.put(key, it) }
+    }
+    for (key in listOf("id", "ip", "ib", "headerprotectionkey")) {
+        interfaceSection[key]?.let {
+            val jsonKey = if (key == "headerprotectionkey") "header_protection_key" else key
+            endpointOptions.put(jsonKey, if (key == "ip" || key == "ib") it.lowercase() else it)
+        }
+    }
+    for (key in listOf("randomtrailers", "disablecookies")) {
+        interfaceSection[key]?.let {
+            val boolean = when (it.lowercase()) {
+                "true" -> true
+                "false" -> false
+                else -> throw IllegalArgumentException(
+                    "WireGuard setting '$key' must be true or false"
+                )
+            }
+            endpointOptions.put(
+                if (key == "randomtrailers") "random_trailers" else "disable_cookies",
+                boolean
+            )
+        }
+    }
+    endpointOptions.put("peers", JSONArray().put(peerOptions))
+    return endpointOptions
+}
+
+private fun nodeIdentity(node: JSONObject): String {
+    val identity = JSONObject()
+    node.keys().asSequence().filter { it != "tag" }.sorted().forEach { key ->
+        identity.put(key, node.get(key))
+    }
+    return identity.toString()
+}
+
+private fun isWireGuardConfig(input: String): Boolean =
+    input.lineSequence()
+        .map { it.removePrefix("\uFEFF").trim() }
+        .firstOrNull { it.isNotEmpty() && !it.startsWith('#') && !it.startsWith(';') }
+        ?.equals("[Interface]", ignoreCase = true) == true
+
 private fun saveToDownloads(context: Context, name: String, text: String): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
     return try {
@@ -417,40 +693,107 @@ suspend fun buildConfig(
         try {
             val report = StringBuilder()
             val nodes = JSONArray()
+            val endpoints = JSONArray()
             val nodeTags = JSONArray()
             val seen = HashSet<String>()
 
             for (channel in CHANNELS) {
-                if (nodes.length() >= MAX_NODES) break
+                if (nodeTags.length() >= MAX_NODES) break
                 report.appendLine("در حال خواندن @$channel ...")
                 onStatusUpdate(report.toString())
 
-                val links: List<String> = try {
-                    extractLinks(httpGet("https://t.me/s/$channel"))
-                } catch (e: Exception) {
-                    report.appendLine("@$channel: خطا - ${e.localizedMessage}")
-                    emptyList()
-                }
-
                 var added = 0
-                for (link in links) {
-                    if (nodes.length() >= MAX_NODES) break
-                    val tag = "${channel}_n${nodes.length()}"
-                    val node = parseProxyLink(link, tag) ?: continue
-
-                    val key = node.getString("type") + "|" + node.getString("server") + "|" +
-                            node.getInt("server_port") + "|" +
-                            node.optString("uuid") + node.optString("password")
-                    if (!seen.add(key)) continue
-                    nodes.put(node)
-                    nodeTags.put(tag)
-                    added++
+                var addedProxies = 0
+                var linkCount = 0
+                var wireGuardConfigCount = 0
+                var invalidWireGuardConfigs = 0
+                var nextPageUrl: String? = "https://t.me/s/$channel"
+                val visitedPages = mutableSetOf<String>()
+                val pageLimit = if (channel == "ConfigWireguard") {
+                    MAX_WIREGUARD_HISTORY_PAGES
+                } else {
+                    1
                 }
-                report.appendLine("@$channel: ${links.size} لینک، $added نود قابل استفاده")
+                var pageCount = 0
+
+                while (
+                    nextPageUrl != null &&
+                    pageCount < pageLimit &&
+                    nodeTags.length() < MAX_NODES &&
+                    added < MAX_NODES_PER_CHANNEL
+                ) {
+                    val pageUrl = nextPageUrl
+                    if (!visitedPages.add(pageUrl)) break
+                    val page = try {
+                        httpGet(pageUrl)
+                    } catch (e: Exception) {
+                        report.appendLine("@$channel: خطای دریافت صفحه - ${e.localizedMessage}")
+                        break
+                    }
+                    pageCount++
+                    val links = extractLinks(page)
+                    val wireGuardConfigs = extractWireGuardConfigs(page)
+                    linkCount += links.size
+                    wireGuardConfigCount += wireGuardConfigs.size
+
+                    val proxyLimit = if (
+                        channel == "ConfigWireguard" || wireGuardConfigs.isNotEmpty()
+                    ) {
+                        MAX_NODES_PER_CHANNEL - 1
+                    } else {
+                        MAX_NODES_PER_CHANNEL
+                    }
+                    for (link in links) {
+                        if (
+                            nodeTags.length() >= MAX_NODES ||
+                            added >= MAX_NODES_PER_CHANNEL ||
+                            addedProxies >= proxyLimit
+                        ) break
+                        val tag = "${channel}_n${nodeTags.length()}"
+                        val node = parseProxyLink(link, tag) ?: continue
+                        if (!seen.add(nodeIdentity(node))) continue
+                        nodes.put(node)
+                        nodeTags.put(tag)
+                        added++
+                        addedProxies++
+                    }
+
+                    for (profile in wireGuardConfigs) {
+                        if (nodeTags.length() >= MAX_NODES || added >= MAX_NODES_PER_CHANNEL) break
+                        val tag = "${channel}_wg${nodeTags.length()}"
+                        val node = try {
+                            parseWireGuardConfig(profile, tag)
+                        } catch (e: IllegalArgumentException) {
+                            invalidWireGuardConfigs++
+                            continue
+                        }
+                        if (!seen.add(nodeIdentity(node))) continue
+                        endpoints.put(node)
+                        nodeTags.put(tag)
+                        added++
+                    }
+                    nextPageUrl = if (
+                        channel == "ConfigWireguard" && added < MAX_NODES_PER_CHANNEL
+                    ) {
+                        previousTelegramPage(page, channel)
+                    } else {
+                        null
+                    }
+                }
+
+                report.appendLine(
+                    "@$channel: $linkCount لینک، $wireGuardConfigCount فایل WireGuard، " +
+                        "$added نود قابل استفاده، $pageCount صفحه" +
+                        if (invalidWireGuardConfigs > 0) {
+                            "، $invalidWireGuardConfigs فایل WireGuard نامعتبر"
+                        } else {
+                            ""
+                        }
+                )
                 onStatusUpdate(report.toString())
             }
 
-            if (nodes.length() == 0) {
+            if (nodeTags.length() == 0) {
                 report.appendLine("هیچ نود قابل استفاده‌ای پیدا نشد.")
                 onStatusUpdate(report.toString())
                 return@withContext false
@@ -491,6 +834,8 @@ suspend fun buildConfig(
                 outbounds.put(nodes.getJSONObject(i))
             }
 
+            if (endpoints.length() > 0) config.put("endpoints", endpoints)
+
             val fixedRoute = JSONObject()
             fixedRoute.put("final", "select")
             fixedRoute.put("auto_detect_interface", true)
@@ -504,7 +849,10 @@ suspend fun buildConfig(
             File(context.filesDir, "config.json").writeText(text)
 
             val saved = saveToDownloads(context, "standalone-vpn-config.json", text)
-            report.appendLine("مجموع نودها: ${nodes.length()}")
+            report.appendLine(
+                "مجموع نودها: ${nodeTags.length()} " +
+                    "(پروکسی: ${nodes.length()}، WireGuard/AWG: ${endpoints.length()})"
+            )
             report.appendLine(
                 if (saved) "فایل کانفیگ ذخیره شد."
                 else "ذخیره در Downloads انجام نشد."
@@ -544,7 +892,11 @@ suspend fun addManualConfig(context: Context, link: String): Result<Unit> {
             }
 
             val manualNodeTag = "manual_node"
-            val node = parseManualProxyLink(input, manualNodeTag)
+            val node = if (isWireGuardConfig(input)) {
+                parseWireGuardConfig(input, manualNodeTag)
+            } else {
+                parseManualProxyLink(input, manualNodeTag)
+            }
             node.put("tag", manualNodeTag)
 
             val config = JSONObject()
@@ -552,7 +904,11 @@ suspend fun addManualConfig(context: Context, link: String): Result<Unit> {
 
             val outbounds = JSONArray()
             outbounds.put(JSONObject().put("type", "direct").put("tag", "direct"))
-            outbounds.put(node)
+            if (node.optString("type") == "wireguard") {
+                config.put("endpoints", JSONArray().put(node))
+            } else {
+                outbounds.put(node)
+            }
 
             val fixedRoute = JSONObject()
             fixedRoute.put("final", manualNodeTag)

@@ -147,10 +147,14 @@ class MyVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 return
             }
             val config = JSONObject(configFile.readText())
-            val configuredOutbounds = config.optJSONArray("outbounds")
-            val manualConfig = (0 until (configuredOutbounds?.length() ?: 0))
-                .mapNotNull { configuredOutbounds?.optJSONObject(it) }
-                .any { it.optString("tag") == "manual_node" }
+            val manualConfig = listOf(
+                config.optJSONArray("outbounds"),
+                config.optJSONArray("endpoints")
+            ).filterNotNull().any { candidates ->
+                (0 until candidates.length())
+                    .mapNotNull(candidates::optJSONObject)
+                    .any { it.optString("tag") == "manual_node" }
+            }
             val text = ConfigNormalizer.normalizeConfig(config).toString(4)
             if (!libReady) {
                 val options = SetupOptions().apply {

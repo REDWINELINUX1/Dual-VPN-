@@ -23,7 +23,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun MainDashboardScreen(s: Strings, onOpenSettings: () -> Unit) {
@@ -40,6 +43,37 @@ fun MainDashboardScreen(s: Strings, onOpenSettings: () -> Unit) {
     var isLoading by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
     var manualLink by remember { mutableStateOf("") }
+    val configFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                try {
+                    val content = withContext(Dispatchers.IO) {
+                        val stream = context.contentResolver.openInputStream(uri)
+                            ?: throw IllegalArgumentException("Could not open the selected file")
+                        stream.use { input ->
+                            val output = ByteArrayOutputStream()
+                            val buffer = ByteArray(8192)
+                            var totalBytes = 0
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                totalBytes += count
+                                require(totalBytes <= 256 * 1024) { "Config file is too large" }
+                                output.write(buffer, 0, count)
+                            }
+                            String(output.toByteArray(), Charsets.UTF_8)
+                        }
+                    }
+                    manualLink = content
+                } catch (e: Exception) {
+                    val detail = e.localizedMessage?.takeIf(String::isNotBlank) ?: e.toString()
+                    Toast.makeText(context, "Config file error: $detail", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
     val statusText = statusOverride ?: when (MyVpnService.currentStatus) {
         MyVpnService.STATUS_CONNECTING -> s.waitingVpn
         MyVpnService.STATUS_CONNECTED -> s.vpnConnected
@@ -131,7 +165,7 @@ fun MainDashboardScreen(s: Strings, onOpenSettings: () -> Unit) {
             text = {
                 Column {
                     Text(
-                        "Paste a proxy link or full sing-box JSON configuration:",
+                        "Paste a proxy link, WireGuard config, or full sing-box JSON configuration:",
                         fontSize = 14.sp
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -142,6 +176,11 @@ fun MainDashboardScreen(s: Strings, onOpenSettings: () -> Unit) {
                         placeholder = { Text("vless://... or { ... }") },
                         maxLines = 4
                     )
+                    TextButton(
+                        onClick = { configFileLauncher.launch(arrayOf("*/*")) }
+                    ) {
+                        Text("Choose WireGuard/AWG .conf")
+                    }
                 }
             },
             confirmButton = {
