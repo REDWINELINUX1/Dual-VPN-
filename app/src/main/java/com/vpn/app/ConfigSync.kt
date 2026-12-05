@@ -39,7 +39,7 @@ internal object ConfigSyncWork {
     fun updateSchedule(context: Context, sources: List<String>) {
         val workManager = WorkManager.getInstance(context)
         if (sources.isEmpty()) {
-            workManager.cancelUniquePeriodicWork(PERIODIC_WORK)
+            workManager.cancelUniqueWork(PERIODIC_WORK)
             return
         }
         val request = PeriodicWorkRequestBuilder<ConfigSyncWorker>(24, TimeUnit.HOURS)

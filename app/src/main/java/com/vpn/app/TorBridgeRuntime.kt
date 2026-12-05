@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.os.IBinder
 import android.util.Log
 import androidx.core.content.ContextCompat
+import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.TorPluggableTransportController
 import io.nekohasekai.libbox.TorTransportEvents
 import org.torproject.jni.TorService
@@ -44,7 +45,7 @@ internal class TorBridgeRuntime(private val context: Context) {
 
     private fun startTransports(profile: TorBridgeProfile) {
         if (profile.transports.isEmpty()) return
-        val controller = TorPluggableTransportController.newTorPluggableTransportController(
+        val controller = Libbox.newTorPluggableTransportController(
             File(context.filesDir, "tor-pt-state").absolutePath,
             true,
             false,
