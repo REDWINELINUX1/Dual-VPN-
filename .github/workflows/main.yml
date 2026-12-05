@@ -51,7 +51,21 @@ jobs:
       - name: Set up Android SDK and NDK
         uses: android-actions/setup-android@v3
         with:
-          packages: build-tools;34.0.0,platforms;android-21,platforms;android-24,ndk;28.0.13004108
+          cmdline-tools-version: 12266719
+          accept-android-sdk-licenses: false
+          packages: ""
+
+      - name: Accept Android SDK licenses and install packages
+        run: |
+          set -euo pipefail
+          set +o pipefail
+          yes | sdkmanager --licenses
+          set -o pipefail
+          sdkmanager --install \
+            "build-tools;34.0.0" \
+            "platforms;android-21" \
+            "platforms;android-24" \
+            "ndk;28.0.13004108"
 
       - name: Set up Go
         uses: actions/setup-go@v6
