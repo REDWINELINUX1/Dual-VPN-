@@ -41,29 +41,32 @@ const val THEME_DARK = 2
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-    var themeMode: Int
+    val themeMode: Int
         get() = prefs.getInt("theme", THEME_SYSTEM)
-        set(value) {
-            prefs.edit()
-                .putInt("theme", value)
-                .apply()
-        }
 
-    var language: String
+    fun setThemeMode(value: Int) {
+        prefs.edit()
+            .putInt("theme", value)
+            .apply()
+    }
+
+    val language: String
         get() = prefs.getString("lang", "fa") ?: "fa"
-        set(value) {
-            prefs.edit()
-                .putString("lang", value)
-                .apply()
-        }
 
-    var notificationAsked: Boolean
+    fun setLanguage(value: String) {
+        prefs.edit()
+            .putString("lang", value)
+            .apply()
+    }
+
+    val notificationAsked: Boolean
         get() = prefs.getBoolean("notif_asked", false)
-        set(value) {
-            prefs.edit()
-                .putBoolean("notif_asked", value)
-                .apply()
-        }
+
+    fun setNotificationAsked(value: Boolean) {
+        prefs.edit()
+            .putBoolean("notif_asked", value)
+            .apply()
+    }
 }
 
 // متن‌های برنامه به دو زبان
@@ -409,7 +412,7 @@ fun AppRoot(resumeTick: Int) {
             !store.notificationAsked &&
             !isNotificationAllowed(context)
         ) {
-            store.notificationAsked = true
+            store.setNotificationAsked(true)
             firstLaunchLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -481,12 +484,12 @@ fun AppRoot(resumeTick: Int) {
                     themeMode = themeMode,
                     onThemeChange = {
                         themeMode = it
-                        store.themeMode = it
+                        store.setThemeMode(it)
                     },
                     lang = lang,
                     onLangChange = {
                         lang = it
-                        store.language = it
+                        store.setLanguage(it)
                     },
                     resumeTick = resumeTick,
                     onBack = { showSettings = false }
