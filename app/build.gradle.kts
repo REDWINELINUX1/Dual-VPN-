@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.vpn.app"
-    compileSdk = 37
+    compileSdk = 34
 
     defaultConfig {
         applicationId = "com.veyra.vpn"
@@ -71,7 +71,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation(files("libs/libbox.aar"))
-    implementation("info.guardianproject:tor-android:0.4.9.18.1")
+    implementation("info.guardianproject:tor-android:0.4.8.22")
     implementation("com.netzarchitekten:IPtProxy:5.10.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
