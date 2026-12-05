@@ -95,6 +95,7 @@ jobs:
             -require=github.com/tladesignz/IPtProxy.git@v0.0.0 \
             -replace=github.com/tladesignz/IPtProxy.git=../IPtProxy/IPtProxy.go \
             -replace=www.bamsoftware.com/git/dnstt.git=../IPtProxy/dnstt
+          go mod tidy
           go run ./cmd/internal/build_libbox -target android -platform android/arm64
           cp libbox.aar ../../app/libs/libbox.aar
 
