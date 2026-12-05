@@ -16,6 +16,8 @@
 # sing-box library (libbox) and Go mobile bindings
 -keep class io.nekohasekai.libbox.** { *; }
 -keep class go.** { *; }
+-keep class IPtProxy.** { *; }
+-keep class org.torproject.jni.TorService { *; }
 -dontwarn io.nekohasekai.libbox.**
 -dontwarn go.**
 

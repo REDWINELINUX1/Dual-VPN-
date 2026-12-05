@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.view.WindowCompat
+import kotlinx.coroutines.launch
 
 const val THEME_SYSTEM = 0
 const val THEME_LIGHT = 1
@@ -81,7 +83,13 @@ class Strings(
     val notifOn: String,
     val notifOff: String,
     val notifRequest: String,
-    val notifOpenSettings: String
+    val notifOpenSettings: String,
+    val syncSources: String,
+    val syncSourcesDescription: String,
+    val saveSources: String,
+    val syncNow: String,
+    val syncStatus: String,
+    val syncing: String
 )
 
 val StringsFa = Strings(
@@ -97,7 +105,7 @@ val StringsFa = Strings(
     vpnNotDetected = "اتصال VPN تشخیص داده نشد",
     configDone = "فایل تنظیمات با موفقیت ساخته شد!",
     manualConfig = "افزودن تنظیمات دستی",
-    manualConfigDescription = "پیوند پروکسی، تنظیمات WireGuard یا AmneziaWG، یا فایل JSON کامل sing-box را وارد کنید:",
+    manualConfigDescription = "پیوند پروکسی، تنظیمات WireGuard یا AmneziaWG، JSON کامل sing-box، بلوک ARGO VPN BRIDGE یا خطوط Bridge تور را وارد کنید:",
     chooseConfigFile = "انتخاب فایل WireGuard/AWG",
     saveAndApply = "ذخیره و اعمال",
     cancel = "لغو",
@@ -112,7 +120,13 @@ val StringsFa = Strings(
     notifOn = "اعلان‌ها فعال است",
     notifOff = "اعلان‌ها غیرفعال است",
     notifRequest = "درخواست اجازه‌ی اعلان",
-    notifOpenSettings = "باز کردن تنظیمات اعلان سیستم"
+    notifOpenSettings = "باز کردن تنظیمات اعلان سیستم",
+    syncSources = "منابع همگام‌سازی",
+    syncSourcesDescription = "در هر خط یک نشانی HTTPS قرار دهید؛ برای فید عمومی تلگرام از t.me/s/channel استفاده کنید. همگام‌سازی روزانه است و تنظیم جدید در اتصال بعدی استفاده می‌شود.",
+    saveSources = "ذخیره منابع",
+    syncNow = "همگام‌سازی اکنون",
+    syncStatus = "وضعیت همگام‌سازی",
+    syncing = "در حال همگام‌سازی..."
 )
 
 val StringsEn = Strings(
@@ -128,7 +142,7 @@ val StringsEn = Strings(
     vpnNotDetected = "VPN connection not detected",
     configDone = "Config file created successfully!",
     manualConfig = "Add a server configuration",
-    manualConfigDescription = "Paste a proxy link, WireGuard or AmneziaWG configuration, or full sing-box JSON:",
+    manualConfigDescription = "Paste a proxy link, WireGuard/AmneziaWG config, full sing-box JSON, ARGO VPN BRIDGE BLOCK, or Tor Bridge lines (standard, obfs4, or webtunnel):",
     chooseConfigFile = "Choose WireGuard/AWG file",
     saveAndApply = "Save and apply",
     cancel = "Cancel",
@@ -143,7 +157,13 @@ val StringsEn = Strings(
     notifOn = "Notifications are on",
     notifOff = "Notifications are off",
     notifRequest = "Allow notifications",
-    notifOpenSettings = "Open system notification settings"
+    notifOpenSettings = "Open system notification settings",
+    syncSources = "Sync sources",
+    syncSourcesDescription = "Enter one HTTPS URL per line. For a public Telegram feed, use t.me/s/channel. Sources sync daily; updates are used on the next VPN connection.",
+    saveSources = "Save sources",
+    syncNow = "Sync now",
+    syncStatus = "Sync status",
+    syncing = "Syncing..."
 )
 
 fun stringsFor(lang: String): Strings = if (lang == "en") StringsEn else StringsFa
@@ -216,9 +236,13 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     BackHandler(onBack = onBack)
 
     var notifAllowed by remember(resumeTick) { mutableStateOf(isNotificationAllowed(context)) }
+    var syncSources by remember { mutableStateOf(ConfigSyncManager.savedSources(context).joinToString("\n")) }
+    var syncStatus by remember(resumeTick) { mutableStateOf(ConfigSyncManager.lastStatus(context)) }
+    var syncRunning by remember { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -261,6 +285,68 @@ fun SettingsScreen(
             SettingsGroup(s.language) {
                 OptionRow("فارسی", lang == "fa") { onLangChange("fa") }
                 OptionRow("English", lang == "en") { onLangChange("en") }
+            }
+
+            SettingsGroup(s.syncSources) {
+                Text(
+                    text = s.syncSourcesDescription,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = syncSources,
+                    onValueChange = { syncSources = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 3,
+                    maxLines = 8,
+                    placeholder = { Text("https://example.com/subscription\nhttps://t.me/s/channel") }
+                )
+                if (syncStatus.isNotBlank()) {
+                    Text(
+                        text = "${s.syncStatus}: $syncStatus",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        try {
+                            val sources = ConfigSyncManager.saveSources(context, syncSources)
+                            syncSources = sources.joinToString("\n")
+                            syncStatus = if (sources.isEmpty()) {
+                                "No sources configured."
+                            } else {
+                                "Sources saved. Daily sync enabled."
+                            }
+                        } catch (error: Exception) {
+                            syncStatus = error.localizedMessage ?: error.toString()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !syncRunning
+                ) {
+                    Text(s.saveSources)
+                }
+                Button(
+                    onClick = {
+                        try {
+                            ConfigSyncManager.saveSources(context, syncSources)
+                            syncRunning = true
+                            coroutineScope.launch {
+                                val result = ConfigSyncManager.sync(context)
+                                syncRunning = false
+                                syncStatus = ConfigSyncManager.lastStatus(context)
+                                result.exceptionOrNull()?.let { error ->
+                                    syncStatus = error.localizedMessage ?: error.toString()
+                                }
+                            }
+                        } catch (error: Exception) {
+                            syncStatus = error.localizedMessage ?: error.toString()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !syncRunning
+                ) {
+                    Text(if (syncRunning) s.syncing else s.syncNow)
+                }
             }
 
             SettingsGroup(s.notifications) {

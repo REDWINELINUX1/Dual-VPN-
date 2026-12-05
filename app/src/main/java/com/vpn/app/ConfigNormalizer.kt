@@ -9,6 +9,7 @@ object ConfigNormalizer {
     fun normalizeConfig(config: JSONObject): JSONObject {
         ensureLogging(config)
         normalizeDnsServers(config.optJSONObject("dns"))
+        normalizeTorProfile(config)
         val inboundRules = normalizeArrayObjects(config.optJSONArray("inbounds"), "inbound")
         normalizeArrayObjects(config.optJSONArray("outbounds"), "outbound")
         normalizeArrayObjects(config.optJSONArray("endpoints"), "endpoint")
@@ -18,11 +19,71 @@ object ConfigNormalizer {
         ensureProxyRoute(config, route)
         ensureDns(config, route)
         ensureDnsHijackRule(route)
+        ensureTorUdpPolicy(config, route)
         route.put("auto_detect_interface", true)
         config.put("route", route)
         prependInboundRules(config, inboundRules)
         normalizeExperimental(config.optJSONObject("experimental"))
         return config
+    }
+
+    private fun normalizeTorProfile(config: JSONObject) {
+        val tor = config.optJSONObject("tor") ?: return
+        val profile = TorBridgeProfile.fromJson(tor)
+        val bridges = JSONArray()
+        profile.lines.forEach(bridges::put)
+        tor.put("bridges", bridges)
+
+        val tag = tor.optString("outbound_tag")
+            .ifBlank { TorBridgeProfile.DEFAULT_OUTBOUND_TAG }
+        require(tag.matches(Regex("""^[A-Za-z0-9._-]+$"""))) {
+            "Tor outbound tag contains unsupported characters."
+        }
+        tor.put("outbound_tag", tag)
+
+        val outbounds = config.optJSONArray("outbounds") ?: JSONArray().also {
+            config.put("outbounds", it)
+        }
+        val socks = (0 until outbounds.length())
+            .mapNotNull(outbounds::optJSONObject)
+            .firstOrNull { it.optString("tag") == tag }
+        if (socks == null) {
+            outbounds.put(
+                JSONObject()
+                    .put("type", "socks")
+                    .put("tag", tag)
+                    .put("server", "127.0.0.1")
+                    .put("server_port", 9050)
+            )
+        } else {
+            require(socks.optString("type") == "socks") {
+                "Tor outbound '$tag' must use the sing-box socks type."
+            }
+            socks.put("server", "127.0.0.1")
+            if (socks.optInt("server_port", 0) !in 1..65535) {
+                socks.put("server_port", 9050)
+            }
+        }
+    }
+
+    private fun ensureTorUdpPolicy(config: JSONObject, route: JSONObject) {
+        val tor = config.optJSONObject("tor") ?: return
+        if (route.optString("final") != tor.optString("outbound_tag")) return
+
+        val rules = route.optJSONArray("rules") ?: JSONArray().also {
+            route.put("rules", it)
+        }
+        if ((0 until rules.length()).mapNotNull(rules::optJSONObject).any {
+                it.optString("network") == "udp" && it.optString("action") == "reject"
+            }) return
+
+        val udpReject = JSONObject()
+            .put("network", "udp")
+            .put("action", "reject")
+        val dnsHijackIndex = (0 until rules.length()).firstOrNull {
+            rules.optJSONObject(it)?.optString("action") == "hijack-dns"
+        }
+        rules.put(dnsHijackIndex?.plus(1) ?: 0, udpReject)
     }
 
     private fun ensureLogging(config: JSONObject) {
@@ -367,7 +428,14 @@ object ConfigNormalizer {
             if (section == "inbound") {
                 generatedRules.putAll(normalizeInbound(item, i, usedInboundTags))
             }
-            if (section == "outbound") normalizeOutbound(item)
+            if (section == "outbound" || section == "endpoint") {
+                require(!item.optString("type").equals("tor", ignoreCase = true)) {
+                    "Tor bridges must be configured with the top-level 'tor.bridges' profile."
+                }
+            }
+            if (section == "outbound") {
+                normalizeOutbound(item)
+            }
         }
         return generatedRules
     }

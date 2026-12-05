@@ -53,6 +53,10 @@ class MyVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     private var box: CommandServer? = null
     @Volatile
+    private var torRuntime: TorBridgeRuntime? = null
+    @Volatile
+    private var torModeActive = false
+    @Volatile
     private var activeConfig: String? = null
     private val worker = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -146,15 +150,41 @@ class MyVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 return
             }
             val config = JSONObject(configFile.readText())
+            val normalizedConfig = ConfigNormalizer.normalizeConfig(config)
+            val torProfileJson = normalizedConfig.optJSONObject("tor")
+            if (torProfileJson != null) {
+                val profile = TorBridgeProfile.fromJson(torProfileJson)
+                val runtime = TorBridgeRuntime(this)
+                torRuntime = runtime
+                runtime.start(profile) { operationId == operation }
+                if (operationId != operation) {
+                    stopBox()
+                    return
+                }
+                val outboundTag = torProfileJson.optString("outbound_tag")
+                    .ifBlank { TorBridgeProfile.DEFAULT_OUTBOUND_TAG }
+                val torOutbound = normalizedConfig.optJSONArray("outbounds")
+                    ?.let { outbounds ->
+                        (0 until outbounds.length())
+                            .mapNotNull(outbounds::optJSONObject)
+                            .firstOrNull { it.optString("tag") == outboundTag }
+                    }
+                    ?: throw IllegalStateException("Tor SOCKS outbound '$outboundTag' is missing.")
+                torOutbound
+                    .put("server", "127.0.0.1")
+                    .put("server_port", runtime.socksPort)
+                normalizedConfig.remove("tor")
+                torModeActive = true
+            }
             val manualConfig = listOf(
-                config.optJSONArray("outbounds"),
-                config.optJSONArray("endpoints")
+                normalizedConfig.optJSONArray("outbounds"),
+                normalizedConfig.optJSONArray("endpoints")
             ).filterNotNull().any { candidates ->
                 (0 until candidates.length())
                     .mapNotNull(candidates::optJSONObject)
                     .any { it.optString("tag") == "manual_node" }
             }
-            val text = ConfigNormalizer.normalizeConfig(config).toString(4)
+            val text = ConfigNormalizer.normalizeConfig(normalizedConfig).toString(4)
             if (!libReady) {
                 val options = SetupOptions().apply {
                     basePath = filesDir.path
@@ -227,6 +257,14 @@ class MyVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             service?.close()
         } catch (e: Throwable) {
             Log.e(TAG, "close command server failed", e)
+        }
+        val tor = torRuntime
+        torRuntime = null
+        torModeActive = false
+        try {
+            tor?.stop()
+        } catch (e: Throwable) {
+            Log.e(TAG, "stop embedded Tor failed", e)
         }
         activeConfig = null
     }
@@ -313,19 +351,53 @@ class MyVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             }
 
             val include = options.getIncludePackage()
-            while (include.hasNext()) {
-                try {
-                    builder.addAllowedApplication(include.next())
-                } catch (e: Exception) {
-                    Log.w(TAG, "include package failed", e)
-                }
-            }
             val exclude = options.getExcludePackage()
-            while (exclude.hasNext()) {
-                try {
-                    builder.addDisallowedApplication(exclude.next())
-                } catch (e: Exception) {
-                    Log.w(TAG, "exclude package failed", e)
+            val includedPackages = mutableListOf<String>()
+            val excludedPackages = mutableListOf<String>()
+            while (include.hasNext()) includedPackages += include.next()
+            while (exclude.hasNext()) excludedPackages += exclude.next()
+            if (torModeActive) {
+                if (includedPackages.isNotEmpty()) {
+                    val routedPackages = includedPackages.filterNot { it == packageName }
+                    require(routedPackages.isNotEmpty()) {
+                        "Tor mode cannot route traffic when Veyra is the only allowed VPN app."
+                    }
+                    var allowedApplicationAdded = false
+                    routedPackages.forEach { app ->
+                        try {
+                            builder.addAllowedApplication(app)
+                            allowedApplicationAdded = true
+                        } catch (e: android.content.pm.PackageManager.NameNotFoundException) {
+                            Log.w(TAG, "include package not found: $app", e)
+                        }
+                    }
+                    check(allowedApplicationAdded) {
+                        "Tor mode could not apply the configured allowed-app list."
+                    }
+                } else {
+                    builder.addDisallowedApplication(packageName)
+                    excludedPackages.filterNot { it == packageName }.forEach { app ->
+                        try {
+                            builder.addDisallowedApplication(app)
+                        } catch (e: android.content.pm.PackageManager.NameNotFoundException) {
+                            Log.w(TAG, "exclude package not found: $app", e)
+                        }
+                    }
+                }
+            } else {
+                includedPackages.forEach { app ->
+                    try {
+                        builder.addAllowedApplication(app)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "include package failed", e)
+                    }
+                }
+                excludedPackages.forEach { app ->
+                    try {
+                        builder.addDisallowedApplication(app)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "exclude package failed", e)
+                    }
                 }
             }
         }

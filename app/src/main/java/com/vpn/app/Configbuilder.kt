@@ -11,11 +11,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
+import java.util.Base64 as JavaBase64
+import java.util.zip.InflaterInputStream
 
 private val CHANNELS = listOf(
     "BugFreeNet",
@@ -27,7 +31,15 @@ private val CHANNELS = listOf(
 private const val MAX_NODES_PER_CHANNEL = 10
 private const val MAX_NODES = MAX_NODES_PER_CHANNEL * 5
 private const val MAX_WIREGUARD_HISTORY_PAGES = 20
+private const val MAX_ARGO_BLOCK_BYTES = 256 * 1024
+private const val MAX_ARGO_PAYLOAD_BYTES = 1024 * 1024
 private const val UINT32_MAX = 4_294_967_295L
+private val ARGO_BLOCK_REGEX = Regex(
+    """BEGIN ARGO VPN BRIDGE BLOCK\s*(.*?)\s*END ARGO VPN BRIDGE BLOCK""",
+    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+)
+private val ARGO_MARKER_REGEX =
+    Regex("""(?:BEGIN|END)\s+ARGO\s+VPN\s+BRIDGE\s+BLOCK""", RegexOption.IGNORE_CASE)
 private val LINK_REGEX = Regex(
     "(vless|vmess|trojan|ss)://[^\\s<>\"']+?(?=(?:vless|vmess|trojan|ss)://|\\s|$|[<>\"'])",
     RegexOption.IGNORE_CASE
@@ -62,12 +74,12 @@ private fun httpGet(url: String): String {
     }
 }
 
-private fun extractLinks(html: String): List<String> {
+internal fun extractLinks(html: String): List<String> {
     val text = Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString()
     return LINK_REGEX.findAll(text).map { it.value.trimEnd('.', ',', ';') }.toList()
 }
 
-private fun extractWireGuardConfigs(html: String): List<String> {
+internal fun extractWireGuardConfigs(html: String): List<String> {
     val text = Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString()
     val configs = mutableListOf<String>()
     val current = mutableListOf<String>()
@@ -105,6 +117,132 @@ private fun extractWireGuardConfigs(html: String): List<String> {
     }
     finishConfig()
     return configs
+}
+
+internal fun extractTorBridgeLines(html: String): List<String> {
+    val text = Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString()
+    return text.lineSequence()
+        .map(String::trim)
+        .mapNotNull(TorBridgeProfile::parseLineIfValid)
+        .distinct()
+        .toList()
+}
+
+internal fun containsTorBridgeLines(input: String): Boolean =
+    TorBridgeProfile.parse(input) != null
+
+internal fun parseArgoVpnBridgeBlock(input: String): JSONObject? {
+    val matches = ARGO_BLOCK_REGEX.findAll(input).toList()
+    if (matches.isEmpty()) {
+        require(!ARGO_MARKER_REGEX.containsMatchIn(input)) {
+            "The ARGO VPN BRIDGE BLOCK is incomplete; both BEGIN and END markers are required."
+        }
+        return null
+    }
+    require(matches.size == 1) { "Only one ARGO VPN BRIDGE BLOCK can be imported at a time." }
+
+    val encoded = matches.single().groupValues[1].filterNot { it.isWhitespace() }
+    require(encoded.isNotEmpty() && encoded.length <= MAX_ARGO_BLOCK_BYTES * 2) {
+        "The ARGO VPN BRIDGE BLOCK is empty or too large."
+    }
+    val compressed = try {
+        JavaBase64.getDecoder().decode(encoded)
+    } catch (e: IllegalArgumentException) {
+        try {
+            JavaBase64.getUrlDecoder().decode(encoded)
+        } catch (urlError: IllegalArgumentException) {
+            throw IllegalArgumentException("The ARGO VPN BRIDGE BLOCK is not valid Base64.", urlError)
+        }
+    }
+    require(compressed.size <= MAX_ARGO_BLOCK_BYTES) {
+        "The ARGO VPN BRIDGE BLOCK is too large."
+    }
+
+    val payloadBytes = try {
+        InflaterInputStream(ByteArrayInputStream(compressed)).use { inflater ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = inflater.read(buffer)
+                if (count < 0) break
+                require(output.size() + count <= MAX_ARGO_PAYLOAD_BYTES) {
+                    "The decompressed ARGO VPN BRIDGE BLOCK is too large."
+                }
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
+    } catch (e: IllegalArgumentException) {
+        throw e
+    } catch (e: Exception) {
+        throw IllegalArgumentException("The ARGO VPN BRIDGE BLOCK could not be decompressed.", e)
+    }
+    val payload = try {
+        Charsets.UTF_8.newDecoder()
+            .decode(java.nio.ByteBuffer.wrap(payloadBytes))
+            .toString()
+            .trim()
+    } catch (e: Exception) {
+        throw IllegalArgumentException("The decompressed ARGO payload is not valid UTF-8.", e)
+    }
+    require(payload.isNotEmpty()) { "The decompressed ARGO VPN BRIDGE BLOCK is empty." }
+    TorBridgeProfile.parse(payload)?.let(::createTorBridgeConfig)?.let { return it }
+
+    val root = try {
+        JSONObject(payload)
+    } catch (e: Exception) {
+        throw IllegalArgumentException(
+            "The ARGO VPN BRIDGE BLOCK was decompressed, but does not contain sing-box JSON.",
+            e
+        )
+    }
+
+    if (root.has("type") && !root.has("outbounds") && !root.has("endpoints")) {
+        val type = root.optString("type")
+        require(type.isNotBlank()) {
+            "The ARGO payload outbound must specify a sing-box type."
+        }
+        require(!type.equals("tor", ignoreCase = true)) {
+            "Tor bridge lines must be imported as a Tor Bridge profile, not a sing-box tor outbound."
+        }
+        val tag = root.optString("tag").ifBlank { "manual_node" }
+        root.put("tag", tag)
+        var directTag = "direct"
+        var suffix = 1
+        while (tag == directTag) directTag = "argo-direct-${suffix++}"
+        val outbounds = JSONArray()
+            .put(JSONObject().put("type", "direct").put("tag", directTag))
+            .put(root)
+        val config = JSONObject()
+            .put("log", JSONObject().put("disabled", false).put("level", "info"))
+            .put("outbounds", outbounds)
+            .put("route", JSONObject().put("final", tag).put("auto_detect_interface", true))
+        addTunAndDns(config, dnsDetour = tag)
+        return ConfigNormalizer.normalizeConfig(config)
+    }
+
+    val outbounds = root.optJSONArray("outbounds")
+    val endpoints = root.optJSONArray("endpoints")
+    require(outbounds != null || endpoints != null) {
+        "The ARGO payload must be a sing-box outbound object or a full sing-box config."
+    }
+    var usableNodes = 0
+    for (array in listOfNotNull(outbounds, endpoints)) {
+        for (index in 0 until array.length()) {
+            val node = array.optJSONObject(index)
+                ?: throw IllegalArgumentException("The ARGO sing-box config contains an invalid node.")
+            val type = node.optString("type")
+            require(type.isNotBlank()) {
+                "Every ARGO sing-box outbound and endpoint must specify a type."
+            }
+            require(!type.equals("tor", ignoreCase = true)) {
+                "Tor bridge lines must be imported as a Tor Bridge profile, not a sing-box tor outbound."
+            }
+            usableNodes++
+        }
+    }
+    require(usableNodes > 0) { "The ARGO sing-box config does not contain any usable nodes." }
+    return ConfigNormalizer.normalizeConfig(root)
 }
 
 private fun previousTelegramPage(html: String, channel: String): String? {
@@ -475,7 +613,7 @@ private fun putUnsignedValueOrRange(target: JSONObject, key: String, value: Stri
     else target.put(key, "$start-$end")
 }
 
-private fun parseWireGuardConfig(configText: String, tag: String): JSONObject {
+internal fun parseWireGuardConfig(configText: String, tag: String): JSONObject {
     val sections = mutableListOf<Pair<String, MutableMap<String, String>>>()
     var currentSection: MutableMap<String, String>? = null
 
@@ -641,7 +779,7 @@ private fun parseWireGuardConfig(configText: String, tag: String): JSONObject {
     return endpointOptions
 }
 
-private fun nodeIdentity(node: JSONObject): String {
+internal fun nodeIdentity(node: JSONObject): String {
     val identity = JSONObject()
     node.keys().asSequence().filter { it != "tag" }.sorted().forEach { key ->
         identity.put(key, node.get(key))
@@ -696,6 +834,7 @@ suspend fun buildConfig(
             val endpoints = JSONArray()
             val nodeTags = JSONArray()
             val seen = HashSet<String>()
+            val torBridges = linkedSetOf<String>()
 
             for (channel in CHANNELS) {
                 if (nodeTags.length() >= MAX_NODES) break
@@ -707,6 +846,7 @@ suspend fun buildConfig(
                 var linkCount = 0
                 var wireGuardConfigCount = 0
                 var invalidWireGuardConfigs = 0
+                var torBridgeLineCount = 0
                 var nextPageUrl: String? = "https://t.me/s/$channel"
                 val visitedPages = mutableSetOf<String>()
                 val pageLimit = if (channel == "ConfigWireguard") {
@@ -733,6 +873,9 @@ suspend fun buildConfig(
                     pageCount++
                     val links = extractLinks(page)
                     val wireGuardConfigs = extractWireGuardConfigs(page)
+                    val pageTorBridges = extractTorBridgeLines(page)
+                    torBridgeLineCount += pageTorBridges.size
+                    torBridges.addAll(pageTorBridges.take((50 - torBridges.size).coerceAtLeast(0)))
                     linkCount += links.size
                     wireGuardConfigCount += wireGuardConfigs.size
 
@@ -790,13 +933,40 @@ suspend fun buildConfig(
                             ""
                         }
                 )
+                if (torBridgeLineCount > 0) {
+                    report.appendLine(
+                        "@$channel: $torBridgeLineCount Tor bridge entries detected."
+                    )
+                }
                 onStatusUpdate(report.toString())
             }
 
-            if (nodeTags.length() == 0) {
+            if (nodeTags.length() == 0 && torBridges.isEmpty()) {
                 report.appendLine("هیچ نود قابل استفاده‌ای پیدا نشد.")
                 onStatusUpdate(report.toString())
                 return@withContext false
+            }
+
+            val torProfile = if (torBridges.isEmpty()) {
+                null
+            } else {
+                TorBridgeProfile.parse(torBridges.joinToString("\n"))
+                    ?: throw IllegalArgumentException("No valid Tor bridge lines were found.")
+            }
+
+            if (nodeTags.length() == 0) {
+                val profile = checkNotNull(torProfile)
+                val config = createTorBridgeConfig(profile)
+                val text = config.toString(4)
+                File(context.filesDir, "config.json").writeText(text)
+                val saved = saveToDownloads(context, "veyra-vpn-config.json", text)
+                report.appendLine("${profile.lines.size} Tor bridges added.")
+                report.appendLine(
+                    if (saved) "فایل کانفیگ ذخیره شد."
+                    else "ذخیره در Downloads انجام نشد."
+                )
+                onStatusUpdate(report.toString())
+                return@withContext true
             }
 
             val config = JSONObject()
@@ -812,6 +982,9 @@ suspend fun buildConfig(
             for (i in 0 until nodeTags.length()) {
                 selectorList.put(nodeTags.getString(i))
             }
+            if (torProfile != null) {
+                selectorList.put(TorBridgeProfile.DEFAULT_OUTBOUND_TAG)
+            }
 
             val selector = JSONObject()
             selector.put("type", "selector")
@@ -823,12 +996,27 @@ suspend fun buildConfig(
             val auto = JSONObject()
             auto.put("type", "urltest")
             auto.put("tag", "auto")
-            auto.put("outbounds", nodeTags)
+            val autoCandidates = JSONArray()
+            for (i in 0 until nodeTags.length()) autoCandidates.put(nodeTags.getString(i))
+            if (torProfile != null) {
+                autoCandidates.put(TorBridgeProfile.DEFAULT_OUTBOUND_TAG)
+            }
+            auto.put("outbounds", autoCandidates)
             auto.put("url", "https://www.gstatic.com/generate_204")
             auto.put("interval", "5m")
             outbounds.put(auto)
 
             outbounds.put(JSONObject().put("type", "direct").put("tag", "direct"))
+            if (torProfile != null) {
+                outbounds.put(
+                    JSONObject()
+                        .put("type", "socks")
+                        .put("tag", TorBridgeProfile.DEFAULT_OUTBOUND_TAG)
+                        .put("server", "127.0.0.1")
+                        .put("server_port", 9050)
+                )
+                config.put("tor", torProfile.toJson())
+            }
 
             for (i in 0 until nodes.length()) {
                 outbounds.put(nodes.getJSONObject(i))
@@ -843,6 +1031,7 @@ suspend fun buildConfig(
             config.put("outbounds", outbounds)
 
             addTunAndDns(config)
+            if (torProfile != null) configureTorDns(config, "select")
 
             ConfigNormalizer.normalizeConfig(config)
             val text = config.toString(4)
@@ -851,7 +1040,8 @@ suspend fun buildConfig(
             val saved = saveToDownloads(context, "veyra-vpn-config.json", text)
             report.appendLine(
                 "مجموع نودها: ${nodeTags.length()} " +
-                    "(پروکسی: ${nodes.length()}، WireGuard/AWG: ${endpoints.length()})"
+                    "(پروکسی: ${nodes.length()}، WireGuard/AWG: ${endpoints.length()}، " +
+                    "Tor bridges: ${torBridges.size})"
             )
             report.appendLine(
                 if (saved) "فایل کانفیگ ذخیره شد."
@@ -870,6 +1060,20 @@ suspend fun addManualConfig(context: Context, link: String): Result<Unit> {
     return withContext(Dispatchers.IO) {
         try {
             val input = link.trim()
+            val argoConfig = parseArgoVpnBridgeBlock(input)
+            if (argoConfig != null) {
+                val text = argoConfig.toString(4)
+                File(context.filesDir, "config.json").writeText(text)
+                saveToDownloads(context, "veyra-manual-config.json", text)
+                return@withContext Result.success(Unit)
+            }
+            val torProfile = TorBridgeProfile.parse(input)
+            if (torProfile != null) {
+                val text = createTorBridgeConfig(torProfile).toString(4)
+                File(context.filesDir, "config.json").writeText(text)
+                saveToDownloads(context, "veyra-manual-config.json", text)
+                return@withContext Result.success(Unit)
+            }
             if (input.startsWith("{")) {
                 val config = ConfigNormalizer.normalizeConfig(JSONObject(input))
                 val outbounds = config.optJSONArray("outbounds") ?: JSONArray().also {

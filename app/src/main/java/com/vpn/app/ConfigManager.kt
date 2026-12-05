@@ -12,6 +12,17 @@ object ConfigManager {
     fun generateAndSaveConfig(context: Context, rawContent: String) {
         try {
             val content = decodeIfBase64(rawContent.trim()).trim()
+            val argoConfig = parseArgoVpnBridgeBlock(content)
+            if (argoConfig != null) {
+                File(context.filesDir, "config.json").writeText(argoConfig.toString(4))
+                return
+            }
+            val torProfile = TorBridgeProfile.parse(content)
+            if (torProfile != null) {
+                val config = createTorBridgeConfig(torProfile)
+                File(context.filesDir, "config.json").writeText(config.toString(4))
+                return
+            }
             val config = if (content.startsWith("{")) {
                 ConfigNormalizer.normalizeConfig(JSONObject(content))
             } else {
@@ -86,7 +97,8 @@ object ConfigManager {
         return if (
             decoded.trimStart().startsWith("{") ||
             listOf("vless://", "vmess://", "trojan://", "ss://")
-                .any { decoded.trimStart().startsWith(it) }
+                .any { decoded.trimStart().startsWith(it) } ||
+            TorBridgeProfile.parse(decoded) != null
         ) decoded else value
     }
 
