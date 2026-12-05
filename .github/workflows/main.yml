@@ -10,18 +10,32 @@ on:
       - "settings.gradle.kts"
       - "gradle.properties"
       - "app/libs/**"
+      - "native/**"
       - ".github/workflows/**"
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      LIBBOX_AAR_URL: https://github.com/Leadaxe/sing-box-lx/releases/download/v1.14.7-lx.48/libbox-1.14.7-lx.48.aar
-      LIBBOX_AAR_SHA256: ed50c10979c6a701a030b40446e582e271e30e24797ac233b72755729605846e
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Checkout pinned sing-box-lx source
+        uses: actions/checkout@v4
+        with:
+          repository: Leadaxe/sing-box-lx
+          ref: 6dfb895636cece10b961c2946b5987300a760daf
+          path: native/sing-box-lx
+          submodules: recursive
+
+      - name: Checkout pinned IPtProxy source
+        uses: actions/checkout@v4
+        with:
+          repository: tladesignz/IPtProxy
+          ref: 9f533ed6a3946487941e4a4a97fbc3ff8087966b
+          path: native/IPtProxy
+          submodules: recursive
 
       - name: Set up Swap Space
         uses: pierotofy/set-swap-space@master
@@ -34,22 +48,51 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            build-tools;34.0.0
+            platforms;android-21
+            platforms;android-24
+            ndk;28.0.13004108
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: native/sing-box-lx/go.version
+          cache-dependency-path: |
+            native/sing-box-lx/go.sum
+            native/IPtProxy/IPtProxy.go/go.sum
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
 
-      - name: Download pinned AmneziaWG-enabled libbox
+      - name: Install gomobile tools
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 "$LIBBOX_AAR_URL" --output app/libs/libbox.aar
-          printf '%s  %s\n' "$LIBBOX_AAR_SHA256" app/libs/libbox.aar | sha256sum --check
+          go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.13
+          go install github.com/sagernet/gomobile/cmd/gobind@v0.1.13
 
-      - name: Verify libbox dependency
+      - name: Build unified libbox with IPtProxy transports
+        run: |
+          set -euo pipefail
+          cp native/iptproxy/iptproxy_android.go native/sing-box-lx/experimental/libbox/iptproxy_android.go
+          cd native/sing-box-lx
+          go mod edit \
+            -require=github.com/tladesignz/IPtProxy.git@v0.0.0 \
+            -replace=github.com/tladesignz/IPtProxy.git=../IPtProxy/IPtProxy.go \
+            -replace=www.bamsoftware.com/git/dnstt.git=../IPtProxy/dnstt
+          go run ./cmd/internal/build_libbox -target android -platform android/arm64
+          cp libbox.aar ../../app/libs/libbox.aar
+
+      - name: Verify unified libbox dependency
         run: |
           set -euo pipefail
           if [ ! -s app/libs/libbox.aar ]; then
-            echo "::error::The pinned sing-box-lx libbox.aar is required at app/libs/libbox.aar."
+            echo "::error::The unified sing-box-lx libbox.aar was not generated."
             exit 1
           fi
           tmp_dir=$(mktemp -d)
@@ -58,9 +101,19 @@ jobs:
           unzip -q app/libs/libbox.aar classes.jar -d "$tmp_dir"
           javap -classpath "$tmp_dir/classes.jar" io.nekohasekai.libbox.CommandServer >/dev/null
           javap -classpath "$tmp_dir/classes.jar" io.nekohasekai.libbox.PlatformInterface >/dev/null
+          javap -classpath "$tmp_dir/classes.jar" io.nekohasekai.libbox.TorPluggableTransportController >/dev/null
+          javap -classpath "$tmp_dir/classes.jar" io.nekohasekai.libbox.TorTransportEvents >/dev/null
 
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace
+
+      - name: Upload unified libbox AAR
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unified-libbox-aar
+          path: app/libs/libbox.aar
+          if-no-files-found: ignore
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

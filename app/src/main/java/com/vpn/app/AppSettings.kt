@@ -43,15 +43,27 @@ class SettingsStore(context: Context) {
 
     var themeMode: Int
         get() = prefs.getInt("theme", THEME_SYSTEM)
-        set(v) = prefs.edit().putInt("theme", v).apply()
+        set(value) {
+            prefs.edit()
+                .putInt("theme", value)
+                .apply()
+        }
 
     var language: String
         get() = prefs.getString("lang", "fa") ?: "fa"
-        set(v) = prefs.edit().putString("lang", v).apply()
+        set(value) {
+            prefs.edit()
+                .putString("lang", value)
+                .apply()
+        }
 
     var notificationAsked: Boolean
         get() = prefs.getBoolean("notif_asked", false)
-        set(v) = prefs.edit().putBoolean("notif_asked", v).apply()
+        set(value) {
+            prefs.edit()
+                .putBoolean("notif_asked", value)
+                .apply()
+        }
 }
 
 // متن‌های برنامه به دو زبان

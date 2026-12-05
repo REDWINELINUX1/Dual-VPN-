@@ -1,7 +1,5 @@
 package com.vpn.app
 
-import IPtProxy.Controller
-import IPtProxy.OnTransportEvents
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -10,6 +8,8 @@ import android.content.IntentFilter
 import android.os.IBinder
 import android.util.Log
 import androidx.core.content.ContextCompat
+import io.nekohasekai.libbox.TorPluggableTransportController
+import io.nekohasekai.libbox.TorTransportEvents
 import org.torproject.jni.TorService
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 internal class TorBridgeRuntime(private val context: Context) {
-    private var ptController: Controller? = null
+    private var ptController: TorPluggableTransportController? = null
     private val activeTransports = mutableSetOf<String>()
     private var torService: TorService? = null
     private var serviceBound = false
@@ -44,29 +44,32 @@ internal class TorBridgeRuntime(private val context: Context) {
 
     private fun startTransports(profile: TorBridgeProfile) {
         if (profile.transports.isEmpty()) return
-        val controller = Controller(
+        val controller = TorPluggableTransportController.newTorPluggableTransportController(
             File(context.filesDir, "tor-pt-state").absolutePath,
             true,
             false,
             "WARN",
-            object : OnTransportEvents {
+            object : TorTransportEvents {
                 override fun connected(name: String?) {
                     Log.i(TAG, "${name.orEmpty()} pluggable transport started.")
                 }
 
-                override fun error(name: String?, error: Exception?) {
-                    Log.e(TAG, "${name.orEmpty()} pluggable transport error.", error)
+                override fun error(name: String?, message: String?) {
+                    Log.e(TAG, "${name.orEmpty()} pluggable transport error: ${message.orEmpty()}")
                 }
 
-                override fun stopped(name: String?, error: Exception?) {
-                    if (error == null) {
+                override fun stopped(name: String?, message: String?) {
+                    if (message.isNullOrBlank()) {
                         Log.i(TAG, "${name.orEmpty()} pluggable transport connection stopped.")
                     } else {
-                        Log.e(TAG, "${name.orEmpty()} pluggable transport connection stopped with an error.", error)
+                        Log.e(
+                            TAG,
+                            "${name.orEmpty()} pluggable transport connection stopped with an error: $message"
+                        )
                     }
                 }
             }
-        )
+        ) ?: throw IllegalStateException("Could not initialize Tor pluggable transports.")
         ptController = controller
         profile.transports.forEach { transport ->
             controller.start(transport, "")

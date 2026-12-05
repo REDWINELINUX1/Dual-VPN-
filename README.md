@@ -13,11 +13,13 @@ BSD-3-Clause and IPtProxy is MIT-licensed. See
 [`app/libs/LICENSE-sing-box`](app/libs/LICENSE-sing-box).
 
 The app currently targets arm64-v8a and uses the sing-box-lx libbox binding,
-pinned to
-[`v1.14.7-lx.48`](https://github.com/Leadaxe/sing-box-lx/releases/tag/v1.14.7-lx.48).
-GitHub Actions downloads the AAR and verifies its SHA-256 before building. This
-fork supplies AmneziaWG endpoint support while retaining sing-box proxy
-protocols.
+pinned to commit
+[`6dfb895`](https://github.com/Leadaxe/sing-box-lx/commit/6dfb895636cece10b961c2946b5987300a760daf).
+GitHub Actions builds the AAR from this source and the pinned IPtProxy Go
+source, so both use one gomobile runtime. This fork supplies AmneziaWG endpoint
+support while retaining sing-box proxy protocols and Tor obfs4/webtunnel
+transports. The checked-in `app/libs/libbox.aar` is not the generated unified
+artifact; local builds need the `unified-libbox-aar` artifact from GitHub Actions.
 
 Generated configurations route traffic and remote DNS through the selected
 candidate, including WireGuard/AWG endpoints. They do not bypass private
@@ -41,9 +43,7 @@ its loopback SOCKS port. UDP is blocked in Tor-only profiles, and DNS uses
 DNS-over-HTTPS through Tor. To prevent a Tor/sing-box routing loop, Android
 excludes the Veyra app itself from VPN routing while a Tor profile is active;
 other apps remain routed according to the profile. Non-standard `wg://` link
-formats and Telegram file attachments are not accepted. The checked-in
-`app/libs/libbox.aar` is not the pinned AWG-enabled artifact; local builds need
-the same AAR downloaded by the GitHub Actions workflow.
+formats and Telegram file attachments are not accepted.
 
 Settings can also store up to 20 HTTPS sync sources, one URL per line. Sources
 may be raw proxy/WireGuard subscriptions or public Telegram web feeds using
