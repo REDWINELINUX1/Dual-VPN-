@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.vpn.app"
-    compileSdk = 34
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.veyra.vpn"
