@@ -51,11 +51,7 @@ jobs:
       - name: Set up Android SDK and NDK
         uses: android-actions/setup-android@v3
         with:
-          packages: |
-            build-tools;34.0.0
-            platforms;android-21
-            platforms;android-24
-            ndk;28.0.13004108
+          packages: build-tools;34.0.0,platforms;android-21,platforms;android-24,ndk;28.0.13004108
 
       - name: Set up Go
         uses: actions/setup-go@v6
