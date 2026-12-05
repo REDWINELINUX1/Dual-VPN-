@@ -73,7 +73,7 @@ internal class TorBridgeRuntime(private val context: Context) {
         ) ?: throw IllegalStateException("Could not initialize Tor pluggable transports.")
         ptController = controller
         profile.transports.forEach { transport ->
-            controller.start(transport, "")
+            controller.start(transport)
             activeTransports += transport
         }
     }
